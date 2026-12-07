@@ -5,7 +5,7 @@ Item {
     property bool open: false
     property bool suspended: false
     property int activeTab: 0       // 0 = General, Codecs & Log, 1 = Controller Diagnostics
-    property int tab0FocusIdx: 0    // 0..3 themes, 4 rescan, 5 check updates, 6 steam silent toggle, 7 steam guard, 8 hide steam, 9 refresh log, 10 close
+    property int tab0FocusIdx: 0    // 0..3 themes, 4 rescan, 5 check updates, 6 desktop session, 7 steam silent toggle, 8 steam guard, 9 hide steam, 10 refresh log, 11 close
     signal closeRequested()
     signal requestControllerSettings()
 
@@ -17,6 +17,7 @@ Item {
     onOpenChanged: {
         if (open) {
             shell.refreshDiagnostics()
+            shell.refreshDesktopSessionStatus()
             mainFlick.contentY = 0
         }
     }
@@ -39,14 +40,16 @@ Item {
         } else if (idx === 5) {
             shell.checkForUpdates()
         } else if (idx === 6) {
-            shell.setStartSteamSilentOnLaunch(!shell.startSteamSilentOnLaunch)
+            shell.openDesktopSessionModal()
         } else if (idx === 7) {
-            shell.openSteamSilentConfigGuard()
+            shell.setStartSteamSilentOnLaunch(!shell.startSteamSilentOnLaunch)
         } else if (idx === 8) {
-            shell.minimizeSteamWindowsNow()
+            shell.openSteamSilentConfigGuard()
         } else if (idx === 9) {
-            shell.refreshDiagnostics()
+            shell.minimizeSteamWindowsNow()
         } else if (idx === 10) {
+            shell.refreshDiagnostics()
+        } else if (idx === 11) {
             root.closeRequested()
         }
     }
@@ -69,9 +72,9 @@ Item {
             return
         }
         if (action === "left") {
-            root.tab0FocusIdx = (root.tab0FocusIdx + 10) % 11
+            root.tab0FocusIdx = (root.tab0FocusIdx + 11) % 12
         } else if (action === "right") {
-            root.tab0FocusIdx = (root.tab0FocusIdx + 1) % 11
+            root.tab0FocusIdx = (root.tab0FocusIdx + 1) % 12
         } else if (action === "up") {
             root._scrollBy(-120)
         } else if (action === "down") {
@@ -162,7 +165,7 @@ Item {
                         font.weight: Font.Bold
                     }
                     Text {
-                        text: shell.versionLabel + "  \u00b7  Engine: " + shell.engineName + "  \u00b7  " + (shell.windowedMode ? "Windowed Mode" : "Fullscreen Mode")
+                        text: shell.versionLabel + "  \u00b7  Engine: " + shell.engineName + "  \u00b7  " + (shell.sessionMode ? "Native Linux DE Session" : (shell.windowedMode ? "Windowed Mode" : "Fullscreen Mode"))
                         color: shell.accentColor
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -170,7 +173,7 @@ Item {
                 }
 
                 Rectangle {
-                    readonly property bool isCloseFocused: root.activeTab === 0 && root.tab0FocusIdx === 10
+                    readonly property bool isCloseFocused: root.activeTab === 0 && root.tab0FocusIdx === 11
                     width: 116
                     height: 36
                     radius: 10
@@ -418,6 +421,81 @@ Item {
                         }
                     }
 
+                    // Native Linux Desktop Environment (Wayland Session)
+                    Rectangle {
+                        width: parent.width
+                        height: deCardCol.implicitHeight + 24
+                        radius: 12
+                        color: shell.baseColor
+                        border.width: 1
+                        border.color: shell.sessionMode ? "#4ade80" : (shell.deSessionInstalled ? shell.accentColor : shell.glassBorderColor)
+
+                        Column {
+                            id: deCardCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 8
+
+                            Row {
+                                width: parent.width
+                                spacing: 12
+
+                                Column {
+                                    width: parent.width - deSetupBtn.width - 12
+                                    spacing: 3
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Text {
+                                        text: "Native Linux Desktop Environment (Wayland Session)"
+                                        color: shell.sessionMode ? "#4ade80" : shell.accentColor
+                                        font.pixelSize: 13
+                                        font.weight: Font.Bold
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: shell.deSessionSummary
+                                        color: shell.fgColor
+                                        font.pixelSize: 12
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: deSetupBtn
+                                    readonly property bool isPadFocused: root.tab0FocusIdx === 6
+                                    height: 36
+                                    width: deSetupTxt.implicitWidth + 26
+                                    radius: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: isPadFocused ? shell.accentColor : shell.glassColor
+                                    border.width: isPadFocused ? 2 : 1
+                                    border.color: isPadFocused ? "#ffffff" : shell.accentColor
+
+                                    Text {
+                                        id: deSetupTxt
+                                        anchors.centerIn: parent
+                                        text: shell.deSessionInstalled ? "Manage DE Session\u2026" : "Install DE Session\u2026"
+                                        color: isPadFocused ? "#090c12" : shell.fgColor
+                                        font.pixelSize: 12
+                                        font.weight: Font.Bold
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.tab0FocusIdx = 6
+                                            shell.openDesktopSessionModal()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Steam Silent Startup & Big Picture Guard (Phase 2.2)
                     Rectangle {
                         width: parent.width
@@ -455,7 +533,7 @@ Item {
                                 spacing: 8
 
                                 Rectangle {
-                                    readonly property bool isPadFocused: root.tab0FocusIdx === 6
+                                    readonly property bool isPadFocused: root.tab0FocusIdx === 7
                                     height: 30
                                     width: stSilentTxt.implicitWidth + 22
                                     radius: 10
@@ -476,14 +554,14 @@ Item {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            root.tab0FocusIdx = 6
+                                            root.tab0FocusIdx = 7
                                             shell.setStartSteamSilentOnLaunch(!shell.startSteamSilentOnLaunch)
                                         }
                                     }
                                 }
 
                                 Rectangle {
-                                    readonly property bool isPadFocused: root.tab0FocusIdx === 7
+                                    readonly property bool isPadFocused: root.tab0FocusIdx === 8
                                     height: 30
                                     width: stGuardTxt.implicitWidth + 22
                                     radius: 10
@@ -504,14 +582,14 @@ Item {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            root.tab0FocusIdx = 7
+                                            root.tab0FocusIdx = 8
                                             shell.openSteamSilentConfigGuard()
                                         }
                                     }
                                 }
 
                                 Rectangle {
-                                    readonly property bool isPadFocused: root.tab0FocusIdx === 8
+                                    readonly property bool isPadFocused: root.tab0FocusIdx === 9
                                     height: 30
                                     width: stMinTxt.implicitWidth + 22
                                     radius: 10
@@ -532,7 +610,7 @@ Item {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            root.tab0FocusIdx = 8
+                                            root.tab0FocusIdx = 9
                                             shell.minimizeSteamWindowsNow()
                                         }
                                     }
@@ -698,7 +776,7 @@ Item {
                             }
 
                             Rectangle {
-                                readonly property bool isPadFocused: root.tab0FocusIdx === 9
+                                readonly property bool isPadFocused: root.tab0FocusIdx === 10
                                 height: 26
                                 width: refTxt.implicitWidth + 18
                                 radius: 8
@@ -719,7 +797,7 @@ Item {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        root.tab0FocusIdx = 9
+                                        root.tab0FocusIdx = 10
                                         shell.refreshDiagnostics()
                                     }
                                 }

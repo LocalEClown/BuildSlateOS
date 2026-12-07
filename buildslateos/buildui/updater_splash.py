@@ -132,6 +132,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fg-color", default="#f2f4f8")
     parser.add_argument("--fg2-color", default="#94a3b8")
     parser.add_argument("--relaunch-arg", action="append", default=[])
+    parser.add_argument("--de-session", action="store_true", default=False)
+    parser.add_argument("--ready-file", default="")
+    parser.add_argument("--install-done-file", default="")
     args = parser.parse_args(argv)
 
     install_dir = Path(args.install_dir).resolve()
@@ -337,6 +340,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         @Slot()
         def relaunchPrevious(self) -> None:
+            if args.de_session:
+                # In Native DE mode, session_supervisor.py automatically relaunches the shell once splash exits
+                self.fadeOutRequested.emit()
+                return
             try:
                 ready_file = cache_dir / "updates" / f"recover_ready_{int(time.time() * 1000)}.flag"
                 ready_file.parent.mkdir(parents=True, exist_ok=True)
@@ -425,11 +432,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         archive_path = work_root / f"buildslateos_update_{stamp}.archive"
         extract_dir = work_root / f"extract_{stamp}"
         backup_dir = work_root / "last_backup"
-        ready_file = work_root / f"relaunch_ready_{stamp}.flag"
+        ready_file = Path(args.ready_file).resolve() if args.ready_file else (work_root / f"relaunch_ready_{stamp}.flag")
+        install_done_file = Path(args.install_done_file).resolve() if args.install_done_file else None
 
         try:
             work_root.mkdir(parents=True, exist_ok=True)
+            ready_file.parent.mkdir(parents=True, exist_ok=True)
             ready_file.unlink(missing_ok=True)
+            if install_done_file is not None:
+                install_done_file.parent.mkdir(parents=True, exist_ok=True)
+                install_done_file.unlink(missing_ok=True)
 
             # Stage 0: Wait for previous BuildSlateOS process to close cleanly in the background
             ctrl.post_state(
@@ -556,9 +568,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 indeterminate=True,
             )
 
-            relaunch_proc = _spawn_buildui(install_dir, relaunch_args, ready_file, target_display, logger)
+            relaunch_proc: Optional[subprocess.Popen] = None
+            if args.de_session:
+                # Signal session_supervisor.py to relaunch updated app.py inside the active Wayland compositor!
+                if install_done_file is not None:
+                    install_done_file.write_text("done\n", encoding="utf-8")
+                    logger.log("UPDATE_SPLASH", f"Signaled session supervisor install_done ({install_done_file})")
+            else:
+                relaunch_proc = _spawn_buildui(install_dir, relaunch_args, ready_file, target_display, logger)
 
-            deadline = time.monotonic() + 25.0
+            deadline = time.monotonic() + (30.0 if args.de_session else 25.0)
             handed_off = False
             while time.monotonic() < deadline:
                 if ready_file.is_file():
@@ -569,19 +588,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     except OSError:
                         pass
                     break
-                rc = relaunch_proc.poll()
-                if rc is not None and rc != 0:
-                    raise RuntimeError(
-                        f"Updated BuildSlateOS exited immediately with code {rc}. Check {logger.log_path} for details."
-                    )
-                if rc == 0:
-                    # Process completed normally (rare during bootstrapper wrapper) — continue brief check
-                    handed_off = True
-                    break
+                if relaunch_proc is not None:
+                    rc = relaunch_proc.poll()
+                    if rc is not None and rc != 0:
+                        raise RuntimeError(
+                            f"Updated BuildSlateOS exited immediately with code {rc}. Check {logger.log_path} for details."
+                        )
+                    if rc == 0:
+                        handed_off = True
+                        break
                 time.sleep(0.08)
 
             if not handed_off:
-                logger.log("UPDATE_SPLASH_WARN", "Timed out waiting for ready flag after 25s; fading out splash anyway")
+                logger.log("UPDATE_SPLASH_WARN", "Timed out waiting for ready flag; fading out splash anyway")
 
             ctrl.post_state(
                 phase="done",

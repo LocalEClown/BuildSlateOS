@@ -2,4 +2,4 @@
 
 PRODUCT_NAME = "BuildSlateOS"
 ENGINE_NAME = "BuildUI"
-VERSION = "0.6.0-phase2.2"
+VERSION = "0.7.0-de"

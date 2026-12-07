@@ -21,12 +21,12 @@ Window {
     property bool settingsOpen: false
     property bool controllerSettingsOpen: false
     property bool homeQuickGuideOpen: false
+    property bool systemControlOpen: false
     property bool powerOpen: false
-    property int powerFocusIdx: 0
     property int forceFocusIdx: 0
 
     readonly property bool forceCloseOpen: shell.forceClosePromptVisible
-    readonly property bool modalOpen: shell.migrationPromptVisible || shell.steamSilentGuardOpen || shell.updateModalOpen || detailOpen || settingsOpen || controllerSettingsOpen || homeQuickGuideOpen || powerOpen || forceCloseOpen
+    readonly property bool modalOpen: shell.migrationPromptVisible || shell.steamSilentGuardOpen || shell.updateModalOpen || shell.deModalOpen || detailOpen || settingsOpen || controllerSettingsOpen || homeQuickGuideOpen || systemControlOpen || powerOpen || forceCloseOpen
     readonly property bool menuActive: focusZone === "top" || focusZone === "dock"
     readonly property bool topBarRevealed: (focusZone === "top" || topHover || filterPeek) && !modalOpen
 
@@ -63,23 +63,6 @@ Window {
                     shell.confirmForceCloseGame()
                 } else {
                     shell.cancelForceCloseGame()
-                }
-            }
-            return
-        }
-
-        if (win.powerOpen) {
-            if (action === "left") {
-                win.powerFocusIdx = 0
-            } else if (action === "right") {
-                win.powerFocusIdx = 1
-            } else if (action === "b") {
-                win.powerOpen = false
-            } else if (action === "a") {
-                if (win.powerFocusIdx === 0) {
-                    shell.quitApp()
-                } else {
-                    win.powerOpen = false
                 }
             }
             return
@@ -213,6 +196,7 @@ Window {
         function onRequestOpenDiagnosticsModal() {
             win.detailOpen = false
             win.powerOpen = false
+            win.systemControlOpen = false
             win.homeQuickGuideOpen = false
             win.controllerSettingsOpen = false
             win.openSettings(1)
@@ -220,6 +204,7 @@ Window {
         function onRequestOpenControllerSettings() {
             win.detailOpen = false
             win.powerOpen = false
+            win.systemControlOpen = false
             win.homeQuickGuideOpen = false
             win.controllerSettingsOpen = true
         }
@@ -228,7 +213,7 @@ Window {
                 win.homeQuickGuideOpen = false
                 return
             }
-            if (win.detailOpen || win.settingsOpen || win.controllerSettingsOpen || win.powerOpen || shell.steamSilentGuardOpen || shell.updateModalOpen)
+            if (win.detailOpen || win.settingsOpen || win.controllerSettingsOpen || win.systemControlOpen || win.powerOpen || shell.steamSilentGuardOpen || shell.updateModalOpen || shell.deModalOpen)
                 return
             win.homeQuickGuideOpen = true
         }
@@ -330,6 +315,11 @@ Window {
             }
             if (event.key === Qt.Key_G) {
                 win.homeQuickGuideOpen = true
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_O) {
+                win.systemControlOpen = true
                 event.accepted = true
                 return
             }
@@ -669,11 +659,9 @@ Window {
                 activeZone: win.focusZone === "top"
                 revealed: win.topBarRevealed
                 focusedActionIndex: win.topFocusIndex
+                onRequestSystemControl: win.systemControlOpen = true
                 onRequestSettings: win.openSettings(0)
-                onRequestPower: {
-                    win.powerFocusIdx = 0
-                    win.powerOpen = true
-                }
+                onRequestPower: win.powerOpen = true
             }
         }
 
@@ -907,22 +895,30 @@ Window {
     AboutDialog {
         id: aboutDialog
         open: win.settingsOpen
-        suspended: win.controllerSettingsOpen || shell.steamSilentGuardOpen || shell.updateModalOpen
+        suspended: win.controllerSettingsOpen || win.systemControlOpen || shell.steamSilentGuardOpen || shell.updateModalOpen || shell.deModalOpen
         onCloseRequested: win.settingsOpen = false
         onRequestControllerSettings: win.controllerSettingsOpen = true
     }
 
-    // Home Quick Guide Stub (Guide / Fallback chord while at Home until Phase 4)
+    // Native DE Quick Guide Drawer (Guide / Fallback chord while at Home)
     HomeQuickGuideModal {
         open: win.homeQuickGuideOpen
         onCloseRequested: win.homeQuickGuideOpen = false
+        onOpenSystemControlRequested: win.systemControlOpen = true
         onOpenDiagnosticsRequested: win.openSettings(1)
         onOpenControllerSettingsRequested: win.controllerSettingsOpen = true
-        onExitRequested: {
-            win.powerFocusIdx = 0
-            win.powerOpen = true
-        }
+        onOpenDesktopSessionRequested: shell.openDesktopSessionModal()
+        onExitRequested: win.powerOpen = true
     }
+
+    // Native Linux OS System Control Center (PipeWire Audio, Brightness, Wi-Fi, Bluetooth)
+    SystemControlModal {
+        open: win.systemControlOpen
+        onCloseRequested: win.systemControlOpen = false
+    }
+
+    // Native Linux Wayland Desktop Environment Session Setup & Uninstaller
+    DesktopSessionModal {}
 
     // Minimal Temporary Controller Settings Modal (Phase 2.1: 8BitDo Mode, Remap, Chords, Hold-Select)
     ControllerSettingsModal {
@@ -1051,112 +1047,9 @@ Window {
         }
     }
 
-    // Clean Windowed Power / Exit Confirmation Modal
-    Item {
-        visible: win.powerOpen
-        anchors.fill: parent
-        z: 90
-        focus: visible
-
-        Keys.onEscapePressed: win.powerOpen = false
-        Keys.onLeftPressed: win.powerFocusIdx = 0
-        Keys.onRightPressed: win.powerFocusIdx = 1
-        Keys.onReturnPressed: win.powerFocusIdx === 0 ? shell.quitApp() : (win.powerOpen = false)
-        Keys.onEnterPressed: win.powerFocusIdx === 0 ? shell.quitApp() : (win.powerOpen = false)
-
-        Rectangle {
-            anchors.fill: parent
-            color: Qt.rgba(0.03, 0.04, 0.07, 0.80)
-            MouseArea {
-                anchors.fill: parent
-                onClicked: win.powerOpen = false
-            }
-        }
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: 380
-            height: powerCol.implicitHeight + 48
-            radius: 18
-            color: shell.surfaceColor
-            border.width: 1
-            border.color: shell.glassBorderColor
-
-            MouseArea { anchors.fill: parent }
-
-            Column {
-                id: powerCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 24
-                spacing: 14
-
-                Text {
-                    text: "Exit " + shell.productName + "?"
-                    color: shell.fgColor
-                    font.pixelSize: 20
-                    font.weight: Font.Bold
-                }
-
-                Text {
-                    width: parent.width
-                    text: "Close the windowed Phase 2 BuildSlateOS preview and return to your Plasma desktop."
-                    color: shell.fg2Color
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                }
-
-                Row {
-                    spacing: 10
-
-                    Rectangle {
-                        width: 140
-                        height: 40
-                        radius: 10
-                        color: shell.accentColor
-                        border.width: win.powerFocusIdx === 0 ? 2 : 0
-                        border.color: "#ffffff"
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Exit Window (A)"
-                            color: "#090c12"
-                            font.pixelSize: 13
-                            font.weight: Font.Bold
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: shell.quitApp()
-                        }
-                    }
-
-                    Rectangle {
-                        width: 110
-                        height: 40
-                        radius: 10
-                        color: shell.glassColor
-                        border.width: win.powerFocusIdx === 1 ? 2 : 1
-                        border.color: win.powerFocusIdx === 1 ? "#ffffff" : shell.glassBorderColor
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Cancel (B)"
-                            color: shell.fgColor
-                            font.pixelSize: 13
-                            font.weight: Font.Medium
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: win.powerOpen = false
-                        }
-                    }
-                }
-            }
-        }
+    // Session-Aware Power & Session Menu (with mandatory two-step confirmation for Log Out / Sleep / Reboot / Shut Down)
+    PowerMenuModal {
+        open: win.powerOpen
+        onCloseRequested: win.powerOpen = false
     }
 }

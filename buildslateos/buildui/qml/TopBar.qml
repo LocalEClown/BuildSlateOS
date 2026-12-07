@@ -5,6 +5,7 @@ Item {
     property bool activeZone: false
     property bool revealed: false
     property int focusedActionIndex: 0
+    signal requestSystemControl()
     signal requestSettings()
     signal requestPower()
 
@@ -12,8 +13,8 @@ Item {
     property string clockDate: ""
 
     readonly property int tabCount: shell.filterTabs.length
-    // Right keyboard-focusable icon actions after filter tabs: Settings, Power (matches v0.5.8 renderTopBar)
-    readonly property int totalItems: tabCount + 2
+    // Right keyboard/pad-focusable icon actions after filter tabs: System Controls, Settings, Power
+    readonly property int totalItems: tabCount + 3
 
     height: Math.max(88, 84 + shell.topbarHudY)
     opacity: (revealed && shell.topbarHudVisible) ? 1.0 : 0.0
@@ -31,8 +32,10 @@ Item {
         if (idx < tabCount) {
             shell.setActiveFilter(shell.filterTabs[idx])
         } else if (idx === tabCount) {
-            root.requestSettings()
+            root.requestSystemControl()
         } else if (idx === tabCount + 1) {
+            root.requestSettings()
+        } else if (idx === tabCount + 2) {
             root.requestPower()
         }
     }
@@ -261,12 +264,81 @@ Item {
                         onClicked: shell.toggleAudioEnabled()
                     }
                 }
+
+                // System Control Center pill (Network / Audio / Brightness / Bluetooth)
+                Rectangle {
+                    id: sysCtrlBtn
+                    readonly property bool isFocused: root.activeZone && root.focusedActionIndex === root.tabCount
+                    width: 34
+                    height: 34
+                    radius: 10
+                    color: (sysCtrlMouse.containsMouse || isFocused) ? Qt.rgba(1, 1, 1, 0.16) : shell.glassColor
+                    border.width: isFocused ? 2 : 1
+                    border.color: (isFocused || sysCtrlMouse.containsMouse) ? shell.accentColor : shell.glassBorderColor
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 2
+
+                        Rectangle {
+                            width: 3; height: 6; radius: 1.5
+                            anchors.bottom: parent.bottom
+                            color: shell.sysNetworkConnected ? shell.accentColor : shell.fg2Color
+                        }
+                        Rectangle {
+                            width: 3; height: 10; radius: 1.5
+                            anchors.bottom: parent.bottom
+                            color: shell.sysNetworkConnected ? shell.accentColor : shell.fg2Color
+                        }
+                        Rectangle {
+                            width: 3; height: 14; radius: 1.5
+                            anchors.bottom: parent.bottom
+                            color: shell.sysNetworkConnected ? shell.accentColor : Qt.rgba(1, 1, 1, 0.28)
+                        }
+                    }
+
+                    MouseArea {
+                        id: sysCtrlMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.requestSystemControl()
+                    }
+                }
+
+                // Conditional Battery indicator pill (shown only on laptops / handhelds with a battery)
+                Rectangle {
+                    visible: shell.sysBatteryPresent
+                    height: 34
+                    width: batTxt.implicitWidth + 18
+                    radius: 10
+                    color: shell.glassColor
+                    border.width: 1
+                    border.color: shell.sysBatteryPercent <= 15 && !shell.sysBatteryCharging ? "#f87171" : shell.glassBorderColor
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Text {
+                        id: batTxt
+                        anchors.centerIn: parent
+                        text: shell.sysBatteryPercent + "%" + (shell.sysBatteryCharging ? "\u26a1" : "")
+                        color: shell.sysBatteryPercent <= 15 && !shell.sysBatteryCharging ? "#fca5a5" : shell.accentColor
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.requestSystemControl()
+                    }
+                }
             }
 
             // `#settings-btn`: exact v0.5.8 `.top-icon-btn` (45x38, radius 11, 17x17 icon)
             Rectangle {
                 id: settingsBtn
-                readonly property bool isFocused: root.activeZone && root.focusedActionIndex === root.tabCount
+                readonly property bool isFocused: root.activeZone && root.focusedActionIndex === (root.tabCount + 1)
                 width: 45
                 height: 38
                 radius: 11
@@ -297,7 +369,7 @@ Item {
             // `#power-btn`: exact v0.5.8 `.top-icon-btn` (45x38, radius 11, 17x17 icon)
             Rectangle {
                 id: powerBtn
-                readonly property bool isFocused: root.activeZone && root.focusedActionIndex === (root.tabCount + 1)
+                readonly property bool isFocused: root.activeZone && root.focusedActionIndex === (root.tabCount + 2)
                 width: 45
                 height: 38
                 radius: 11

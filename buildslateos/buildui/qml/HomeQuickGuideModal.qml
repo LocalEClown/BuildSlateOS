@@ -3,10 +3,12 @@ import QtQuick
 Item {
     id: root
     property bool open: false
-    property int focusedIdx: 0 // 0: Resume, 1: Controller Settings, 2: Controller Diagnostics, 3: Exit Window
+    property int focusedIdx: 0 // 0: Resume, 1: System Controls, 2: Controller Settings, 3: Controller Diagnostics, 4: Desktop Session, 5: Power & Session Menu
     signal closeRequested()
-    signal openDiagnosticsRequested()
+    signal openSystemControlRequested()
     signal openControllerSettingsRequested()
+    signal openDiagnosticsRequested()
+    signal openDesktopSessionRequested()
     signal exitRequested()
 
     visible: open
@@ -17,6 +19,8 @@ Item {
     onOpenChanged: {
         if (open) {
             focusedIdx = 0
+            shell.refreshSystemState()
+            shell.refreshDesktopSessionStatus()
         }
     }
 
@@ -25,10 +29,16 @@ Item {
             root.closeRequested()
         } else if (idx === 1) {
             root.closeRequested()
-            root.openControllerSettingsRequested()
+            root.openSystemControlRequested()
         } else if (idx === 2) {
             root.closeRequested()
+            root.openControllerSettingsRequested()
+        } else if (idx === 3) {
+            root.closeRequested()
             root.openDiagnosticsRequested()
+        } else if (idx === 4) {
+            root.closeRequested()
+            root.openDesktopSessionRequested()
         } else {
             root.closeRequested()
             root.exitRequested()
@@ -37,9 +47,13 @@ Item {
 
     function _handleNav(action) {
         if (action === "up") {
-            root.focusedIdx = (root.focusedIdx + 3) % 4
+            root.focusedIdx = (root.focusedIdx + 5) % 6
         } else if (action === "down") {
-            root.focusedIdx = (root.focusedIdx + 1) % 4
+            root.focusedIdx = (root.focusedIdx + 1) % 6
+        } else if (action === "left") {
+            shell.adjustSystemVolume(-5)
+        } else if (action === "right") {
+            shell.adjustSystemVolume(5)
         } else if (action === "b") {
             root.closeRequested()
         } else if (action === "a") {
@@ -63,6 +77,12 @@ Item {
             event.accepted = true
         } else if (event.key === Qt.Key_Down) {
             root._handleNav("down")
+            event.accepted = true
+        } else if (event.key === Qt.Key_Left) {
+            root._handleNav("left")
+            event.accepted = true
+        } else if (event.key === Qt.Key_Right) {
+            root._handleNav("right")
             event.accepted = true
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
             root._handleNav("a")
@@ -88,7 +108,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         anchors.margins: 28
-        width: Math.min(parent.width * 0.38, 460)
+        width: Math.min(parent.width * 0.40, 480)
         radius: 22
         color: "#f2111622"
         border.width: 2
@@ -98,11 +118,11 @@ Item {
 
         Column {
             anchors.fill: parent
-            anchors.margins: 26
-            spacing: 16
+            anchors.margins: 24
+            spacing: 14
 
             Text {
-                text: "BUILDSLATEOS QUICK GUIDE (HOME STUB)"
+                text: shell.sessionMode ? "BUILDSLATEOS NATIVE DE QUICK GUIDE" : "BUILDSLATEOS QUICK GUIDE"
                 color: shell.accentColor
                 font.pixelSize: 11
                 font.weight: Font.Bold
@@ -114,7 +134,7 @@ Item {
                 spacing: 4
 
                 Text {
-                    text: shell.productName + " Home"
+                    text: shell.productName + (shell.sessionMode ? " Desktop" : " Home")
                     color: "#f8fafc"
                     font.pixelSize: 24
                     font.weight: Font.Bold
@@ -122,7 +142,7 @@ Item {
 
                 Text {
                     width: parent.width
-                    text: "Full Phase 4 Quick Guide arrives later. Guide Chord: " + shell.guideChordLabel
+                    text: "Guide Chord: " + shell.guideChordLabel
                           + "  \u00b7  Fallback: " + (shell.fallbackEnabled ? shell.fallbackChordLabel : "Disabled")
                     color: "#94a3b8"
                     font.pixelSize: 12
@@ -130,23 +150,63 @@ Item {
                 }
             }
 
+            // Live OS Hardware Status Strip (Left / Right adjusts Master Volume immediately)
+            Rectangle {
+                width: parent.width
+                height: statusCol.implicitHeight + 20
+                radius: 14
+                color: "#1a0b1220"
+                border.width: 1
+                border.color: "#2c6ee7ff"
+
+                Column {
+                    id: statusCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 4
+
+                    Text {
+                        width: parent.width
+                        text: "Volume: " + (shell.sysMuted ? "Muted" : (shell.sysVolume + "%"))
+                              + "  (\u2190/\u2192 adjust)"
+                              + (shell.sysBatteryPresent ? ("  \u00b7  Battery: " + shell.sysBatteryPercent + "%" + (shell.sysBatteryCharging ? " \u26a1" : "")) : "")
+                        color: "#f8fafc"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: shell.sysNetworkSummary + "  \u00b7  " + shell.sysBtSummary
+                        color: "#94a3b8"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
             Column {
                 width: parent.width
-                spacing: 10
+                spacing: 9
 
                 Repeater {
                     model: [
-                        { idx: 0, title: "Resume Launcher", sub: "Return to home carousel (B / Esc)" },
-                        { idx: 1, title: "Controller Settings", sub: "Remap buttons, Guide chord, 8BitDo Nintendo mode, Hold-Select" },
-                        { idx: 2, title: "Controller Diagnostics", sub: "Inspect evdev nodes, BTN_MODE events & Steam Virtual Pad" },
-                        { idx: 3, title: "Exit BuildSlateOS", sub: "Close launcher window cleanly" }
+                        { idx: 0, title: "Resume BuildSlateOS", sub: "Return to home carousel (B / Esc)" },
+                        { idx: 1, title: "System Controls (Audio, Wi-Fi, Bluetooth)", sub: "Volume, PipeWire outputs, brightness, network & Bluetooth" },
+                        { idx: 2, title: "Controller Settings", sub: "Remap buttons, Guide chord, 8BitDo Nintendo mode, Hold-Select" },
+                        { idx: 3, title: "Controller Diagnostics", sub: "Inspect evdev nodes, BTN_MODE events & Steam Virtual Pad" },
+                        { idx: 4, title: "Desktop Environment Session", sub: shell.deSessionSummary },
+                        { idx: 5, title: "Power & Session Menu", sub: shell.sessionMode ? "Log Out to SDDM/Plasma, Restart Shell, Sleep, Reboot, Shut Down" : "Exit Window, Sleep, Restart PC, or Shut Down" }
                     ]
 
                     delegate: Rectangle {
                         required property var modelData
                         readonly property bool focused: root.focusedIdx === modelData.idx
-                        width: drawer.width - 52
-                        height: 62
+                        width: drawer.width - 48
+                        height: 58
                         radius: 14
                         color: focused ? shell.accentColor : "#16ffffff"
                         border.width: focused ? 2 : 1
@@ -162,7 +222,7 @@ Item {
                             Text {
                                 text: modelData.title
                                 color: focused ? "#090c12" : "#f8fafc"
-                                font.pixelSize: 15
+                                font.pixelSize: 14
                                 font.weight: Font.Bold
                             }
                             Text {

@@ -56,7 +56,10 @@ CHUNK_SIZE = 64 * 1024
 EXECUTABLE_REL_PATHS = (
     "Launch BuildSlateOS",
     "Launch BuildSlateOS (Windowed)",
+    "Install BuildSlateOS Desktop Session",
     "bootstrap.py",
+    "session_supervisor.py",
+    "install_de.py",
     "buildui/app.py",
     "buildui/overlay_window.py",
     "buildui/updater_splash.py",

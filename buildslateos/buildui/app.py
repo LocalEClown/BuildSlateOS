@@ -70,6 +70,33 @@ from buildui.backend.library_scanner import (  # noqa: E402
     resolve_tab_items,
     scan_full_library,
 )
+from buildui.backend.de_installer import (  # noqa: E402
+    inspect_de_session_status,
+    install_de_session,
+    uninstall_de_session,
+)
+from buildui.backend.system_de import (  # noqa: E402
+    EXIT_LOGOUT,
+    EXIT_POWEROFF,
+    EXIT_REBOOT,
+    EXIT_RESTART_SHELL,
+    EXIT_UPDATING,
+    connect_wifi_network,
+    execute_system_power_action,
+    get_audio_state,
+    get_battery_state,
+    get_bluetooth_state,
+    get_brightness_state,
+    get_network_state,
+    scan_wifi_networks,
+    set_bluetooth_device_connection,
+    set_bluetooth_enabled,
+    set_default_audio_sink,
+    set_system_brightness,
+    set_system_mute,
+    set_system_volume,
+    set_wifi_enabled,
+)
 from buildui.backend.updater import (  # noqa: E402
     GITHUB_REPO_URL,
     check_github_update,
@@ -350,6 +377,8 @@ class BuildUIController(QObject):
     gameStateChanged = Signal()
     steamConfigChanged = Signal()
     updateChanged = Signal()
+    systemStateChanged = Signal()
+    deSessionChanged = Signal()
     requestOpenDiagnosticsModal = Signal()
     requestOpenControllerSettings = Signal()
     requestOpenHomeQuickGuide = Signal()
@@ -365,6 +394,10 @@ class BuildUIController(QObject):
     _overlayErrorSignal = Signal(str)
     _updateCheckFinished = Signal(dict)
     _updateSplashStarted = Signal(bool, str)
+    _systemStateLoaded = Signal(dict)
+    _wifiScanLoaded = Signal(list)
+    _systemActionFinished = Signal(bool, str, bool)
+    _deInstallFinished = Signal(bool, str)
 
     def __init__(
         self,
@@ -374,9 +407,12 @@ class BuildUIController(QObject):
         logger: BuildUILogger,
         config_dir: Optional[Path] = None,
         legacy_dir: Optional[Path] = None,
+        session_mode: bool = False,
     ) -> None:
         super().__init__()
         self._windowed = windowed
+        self._session_mode = bool(session_mode)
+        self._exit_code: int = EXIT_LOGOUT
         self._platform_name = platform_name
         self._logger = logger
         self._config_dir = config_dir or get_buildui_config_dir()
@@ -466,6 +502,46 @@ class BuildUIController(QObject):
         self._update_status_text: str = f"Current: v{VERSION} · Check GitHub for newer releases"
         self._update_error: str = ""
 
+        # Native Linux Desktop Environment hardware controls & session setup state
+        self._sys_audio: Dict[str, Any] = {
+            "available": False,
+            "backend": "none",
+            "volume": 75,
+            "muted": False,
+            "activeSinkName": "Default Output",
+            "sinks": [],
+        }
+        self._sys_brightness: Dict[str, Any] = {"available": False, "percent": 100, "device": ""}
+        self._sys_battery: Dict[str, Any] = {"present": False, "percent": 100, "status": "AC", "charging": False, "device": ""}
+        self._sys_network: Dict[str, Any] = {
+            "available": False,
+            "connected": False,
+            "connectionType": "unknown",
+            "wifiEnabled": False,
+            "activeName": "",
+            "summary": "Checking network…",
+        }
+        self._sys_wifi_networks: List[Dict[str, Any]] = []
+        self._sys_wifi_scanning: bool = False
+        self._sys_bt: Dict[str, Any] = {"available": False, "powered": False, "devices": [], "summary": "Checking Bluetooth…"}
+        self._sys_refresh_busy: bool = False
+
+        self._de_modal_open: bool = False
+        self._de_install_busy: bool = False
+        self._de_action_message: str = ""
+        try:
+            self._de_status: Dict[str, Any] = inspect_de_session_status(ROOT_DIR, logger=self._logger)
+        except Exception as exc:
+            self._logger.log_exception("DE_INSPECT_ERROR", "Failed initial DE session inspection", exc, include_traceback=False)
+            self._de_status = {
+                "installed": False,
+                "runningAsSession": self._session_mode,
+                "preferredCompositor": "",
+                "displayManager": "Unknown",
+                "files": [],
+                "summary": "Desktop session status unavailable",
+            }
+
         updated_to = str(os.environ.get("BUILDUI_UPDATED_TO", "")).strip()
         if resumed_orphans > 0:
             self._toast_text = f"Resumed {resumed_orphans} previously paused game process(es)"
@@ -493,6 +569,10 @@ class BuildUIController(QObject):
         self._overlayErrorSignal.connect(self._handle_overlay_error_qt)
         self._updateCheckFinished.connect(self._on_update_check_finished)
         self._updateSplashStarted.connect(self._on_update_splash_started)
+        self._systemStateLoaded.connect(self._on_system_state_loaded)
+        self._wifiScanLoaded.connect(self._on_wifi_scan_loaded)
+        self._systemActionFinished.connect(self._on_system_action_finished)
+        self._deInstallFinished.connect(self._on_de_install_finished)
 
         atexit.register(self._emergency_cleanup)
         try:
@@ -507,6 +587,9 @@ class BuildUIController(QObject):
         self._tick_timer.timeout.connect(self._on_tick)
         self._tick_timer.start()
 
+        # Lightweight non-blocking startup probe of Linux audio/network/Bluetooth/battery state
+        self.refreshSystemState()
+
         if not self._migration_prompt:
             if not (self._config_dir / "config.json").is_file():
                 initialize_fresh_profile(self._config_dir, logger=self._logger)
@@ -520,6 +603,10 @@ class BuildUIController(QObject):
                 f"Detected v0.5.x profile at {self._legacy_dir} "
                 f"({format_bytes(self._migration_inv.total_bytes if self._migration_inv else 0)}); showing first-launch prompt.",
             )
+
+    @property
+    def exit_code(self) -> int:
+        return self._exit_code
 
     def _compute_overlay_layer_status(self) -> str:
         try:
@@ -1493,6 +1580,11 @@ class BuildUIController(QObject):
             target_tag = str(self._update_info.get("remote_tag") or "")
             target_sha = str(self._update_info.get("remote_sha") or "")
             relaunch_flag = "--windowed" if self._windowed else "--fullscreen"
+            is_de_session = bool(self._session_mode)
+            stamp = str(int(time.time() * 1000))
+            de_ready_flag = cache_dir / "updates" / f"de_relaunch_ready_{stamp}.flag"
+            de_done_flag = cache_dir / "updates" / f"de_install_done_{stamp}.flag"
+            target_display = target_tag or (f"v{target_ver}" if target_ver else "Latest")
 
             def _launch_splash_worker() -> None:
                 proc: Optional[subprocess.Popen] = None
@@ -1545,6 +1637,16 @@ class BuildUIController(QObject):
                         relaunch_flag,
                         "--windowed" if self._windowed else "--fullscreen",
                     ]
+                    if is_de_session:
+                        cmd.extend(
+                            [
+                                "--de-session",
+                                "--ready-file",
+                                str(de_ready_flag),
+                                "--install-done-file",
+                                str(de_done_flag),
+                            ]
+                        )
                     env = dict(os.environ)
                     env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
                     splash_err_log = cache_dir / "updates" / "splash_stderr.log"
@@ -1597,6 +1699,24 @@ class BuildUIController(QObject):
                                 proc.stdout.close()
                         except OSError:
                             pass
+                        if is_de_session:
+                            try:
+                                handoff_file = cache_dir / "session_handoff.json"
+                                handoff_file.parent.mkdir(parents=True, exist_ok=True)
+                                handoff_file.write_text(
+                                    json.dumps(
+                                        {
+                                            "action": "updating",
+                                            "splashPid": int(proc.pid),
+                                            "installDoneFile": str(de_done_flag),
+                                            "readyFile": str(de_ready_flag),
+                                            "targetLabel": target_display,
+                                        }
+                                    ),
+                                    encoding="utf-8",
+                                )
+                            except Exception as exc:
+                                self._logger.log_exception("SESSION_WARN", "Failed writing DE update handoff file", exc)
                         self._updateSplashStarted.emit(True, "")
                         return
 
@@ -1635,7 +1755,12 @@ class BuildUIController(QObject):
     def _on_update_splash_started(self, ok: bool, err: str) -> None:
         try:
             if ok:
-                self._logger.log("UPDATE", "Animated updater splashscreen is visible; exiting BuildSlateOS cleanly for background update & restart")
+                if self._session_mode:
+                    self._exit_code = EXIT_UPDATING
+                self._logger.log(
+                    "UPDATE",
+                    f"Animated updater splashscreen is visible; exiting BuildSlateOS cleanly for background update & restart (exit_code={self._exit_code})",
+                )
                 self.shutdown()
                 QGuiApplication.quit()
                 return
@@ -1646,6 +1771,358 @@ class BuildUIController(QObject):
             self._set_toast("Update splash failed to start — see modal or phase1.log")
         except Exception as exc:
             self._logger.log_exception("UPDATE_ERROR", "Error handling updater splash startup callback", exc)
+
+    # ---------------- Native Linux DE Hardware Controls & Session Setup ----------------
+
+    @Property(bool, constant=True)
+    def sessionMode(self) -> bool:
+        return self._session_mode
+
+    @Property(bool, notify=deSessionChanged)
+    def deModalOpen(self) -> bool:
+        return self._de_modal_open
+
+    @Property(bool, notify=deSessionChanged)
+    def deSessionInstalled(self) -> bool:
+        return bool(self._de_status.get("installed", False))
+
+    @Property(str, notify=deSessionChanged)
+    def deSessionSummary(self) -> str:
+        return str(self._de_status.get("summary") or "Inspecting desktop session…")
+
+    @Property(str, notify=deSessionChanged)
+    def deCompositorName(self) -> str:
+        return str(self._de_status.get("preferredCompositor") or "")
+
+    @Property(str, notify=deSessionChanged)
+    def deDisplayManager(self) -> str:
+        return str(self._de_status.get("displayManager") or "Unknown")
+
+    @Property("QStringList", notify=deSessionChanged)
+    def deSessionFiles(self) -> List[str]:
+        return [str(x) for x in (self._de_status.get("files") or [])]
+
+    @Property(bool, notify=deSessionChanged)
+    def deInstallBusy(self) -> bool:
+        return self._de_install_busy
+
+    @Property(str, notify=deSessionChanged)
+    def deActionMessage(self) -> str:
+        return self._de_action_message
+
+    @Slot()
+    def openDesktopSessionModal(self) -> None:
+        self._de_action_message = ""
+        self.refreshDesktopSessionStatus()
+        self._de_modal_open = True
+        self.deSessionChanged.emit()
+
+    @Slot()
+    def closeDesktopSessionModal(self) -> None:
+        if self._de_install_busy:
+            return
+        self._de_modal_open = False
+        self.deSessionChanged.emit()
+
+    @Slot()
+    def refreshDesktopSessionStatus(self) -> None:
+        try:
+            self._de_status = inspect_de_session_status(ROOT_DIR, logger=self._logger)
+            self.deSessionChanged.emit()
+        except Exception as exc:
+            self._logger.log_exception("DE_INSPECT_ERROR", "Failed refreshing DE session status", exc, include_traceback=False)
+
+    @Slot()
+    def installDesktopSession(self) -> None:
+        if self._de_install_busy:
+            return
+        self._de_install_busy = True
+        self._de_action_message = "Waiting for administrator confirmation (pkexec) to install session files…"
+        self.deSessionChanged.emit()
+
+        def _worker() -> None:
+            ok, msg = install_de_session(ROOT_DIR, logger=self._logger)
+            self._deInstallFinished.emit(ok, msg)
+
+        threading.Thread(target=_worker, name="buildui-de-install", daemon=True).start()
+
+    @Slot()
+    def uninstallDesktopSession(self) -> None:
+        if self._de_install_busy:
+            return
+        self._de_install_busy = True
+        self._de_action_message = "Waiting for administrator confirmation (pkexec) to remove session files…"
+        self.deSessionChanged.emit()
+
+        def _worker() -> None:
+            ok, msg = uninstall_de_session(logger=self._logger)
+            self._deInstallFinished.emit(ok, msg)
+
+        threading.Thread(target=_worker, name="buildui-de-uninstall", daemon=True).start()
+
+    @Slot(bool, str)
+    def _on_de_install_finished(self, ok: bool, msg: str) -> None:
+        self._de_install_busy = False
+        self._de_action_message = str(msg or "")
+        self.refreshDesktopSessionStatus()
+        if msg:
+            self._set_toast(msg)
+
+    @Slot()
+    def logoutDesktopSession(self) -> None:
+        try:
+            self._logger.log("SESSION", "User confirmed Log Out from BuildSlateOS Native DE session")
+            self._exit_code = EXIT_LOGOUT
+            try:
+                handoff_file = get_buildui_cache_dir() / "session_handoff.json"
+                handoff_file.write_text(json.dumps({"action": "logout"}), encoding="utf-8")
+            except OSError:
+                pass
+            self.shutdown()
+            QGuiApplication.quit()
+        except Exception as exc:
+            self._logger.log_exception("SESSION_ERROR", "Failed logging out of DE session", exc)
+
+    @Slot()
+    def restartDesktopShell(self) -> None:
+        try:
+            self._logger.log("SESSION", "User requested in-place BuildSlateOS shell restart")
+            self._exit_code = EXIT_RESTART_SHELL
+            try:
+                handoff_file = get_buildui_cache_dir() / "session_handoff.json"
+                handoff_file.write_text(json.dumps({"action": "restart_shell"}), encoding="utf-8")
+            except OSError:
+                pass
+            self.shutdown()
+            QGuiApplication.quit()
+        except Exception as exc:
+            self._logger.log_exception("SESSION_ERROR", "Failed restarting DE shell", exc)
+
+    @Slot(str)
+    def performSystemPowerAction(self, action: str) -> None:
+        act = str(action or "").strip().lower()
+        if act not in ("suspend", "reboot", "poweroff"):
+            self._set_toast(f"Unsupported power action: {action}")
+            return
+        try:
+            ok, msg = execute_system_power_action(act, logger=self._logger)
+            if not ok:
+                self._set_toast(msg)
+                return
+            if act in ("reboot", "poweroff"):
+                self._exit_code = EXIT_REBOOT if act == "reboot" else EXIT_POWEROFF
+                self.shutdown()
+                QGuiApplication.quit()
+            else:
+                self._set_toast(msg)
+        except Exception as exc:
+            err = self._logger.log_exception("POWER_ERROR", f"Failed executing system power action '{act}'", exc)
+            self._set_toast(err)
+
+    # Hardware Properties (Audio, Brightness, Battery, Network, Bluetooth)
+
+    @Property(int, notify=systemStateChanged)
+    def sysVolume(self) -> int:
+        return int(self._sys_audio.get("volume", 75))
+
+    @Property(bool, notify=systemStateChanged)
+    def sysMuted(self) -> bool:
+        return bool(self._sys_audio.get("muted", False))
+
+    @Property("QVariantList", notify=systemStateChanged)
+    def sysAudioSinks(self) -> List[Dict[str, Any]]:
+        return list(self._sys_audio.get("sinks") or [])
+
+    @Property(bool, notify=systemStateChanged)
+    def sysBrightnessAvailable(self) -> bool:
+        return bool(self._sys_brightness.get("available", False))
+
+    @Property(int, notify=systemStateChanged)
+    def sysBrightness(self) -> int:
+        return int(self._sys_brightness.get("percent", 100))
+
+    @Property(bool, notify=systemStateChanged)
+    def sysNetworkConnected(self) -> bool:
+        return bool(self._sys_network.get("connected", False))
+
+    @Property(str, notify=systemStateChanged)
+    def sysNetworkType(self) -> str:
+        return str(self._sys_network.get("connectionType") or "unknown")
+
+    @Property(bool, notify=systemStateChanged)
+    def sysWifiEnabled(self) -> bool:
+        return bool(self._sys_network.get("wifiEnabled", False))
+
+    @Property(bool, notify=systemStateChanged)
+    def sysWifiScanning(self) -> bool:
+        return self._sys_wifi_scanning
+
+    @Property(str, notify=systemStateChanged)
+    def sysNetworkSummary(self) -> str:
+        return str(self._sys_network.get("summary") or "Network unavailable")
+
+    @Property("QVariantList", notify=systemStateChanged)
+    def sysWifiNetworks(self) -> List[Dict[str, Any]]:
+        return list(self._sys_wifi_networks)
+
+    @Property(bool, notify=systemStateChanged)
+    def sysBtAvailable(self) -> bool:
+        return bool(self._sys_bt.get("available", False))
+
+    @Property(bool, notify=systemStateChanged)
+    def sysBtEnabled(self) -> bool:
+        return bool(self._sys_bt.get("powered", False))
+
+    @Property(str, notify=systemStateChanged)
+    def sysBtSummary(self) -> str:
+        return str(self._sys_bt.get("summary") or "Bluetooth unavailable")
+
+    @Property("QVariantList", notify=systemStateChanged)
+    def sysBtDevices(self) -> List[Dict[str, Any]]:
+        return list(self._sys_bt.get("devices") or [])
+
+    @Property(bool, notify=systemStateChanged)
+    def sysBatteryPresent(self) -> bool:
+        return bool(self._sys_battery.get("present", False))
+
+    @Property(int, notify=systemStateChanged)
+    def sysBatteryPercent(self) -> int:
+        return int(self._sys_battery.get("percent", 100))
+
+    @Property(bool, notify=systemStateChanged)
+    def sysBatteryCharging(self) -> bool:
+        return bool(self._sys_battery.get("charging", False))
+
+    @Slot()
+    def refreshSystemState(self) -> None:
+        if self._sys_refresh_busy:
+            return
+        self._sys_refresh_busy = True
+
+        def _worker() -> None:
+            snap: Dict[str, Any] = {}
+            try:
+                snap["audio"] = get_audio_state(logger=self._logger)
+                snap["brightness"] = get_brightness_state(logger=self._logger)
+                snap["battery"] = get_battery_state(logger=self._logger)
+                snap["network"] = get_network_state(logger=self._logger)
+                snap["bt"] = get_bluetooth_state(logger=self._logger)
+            except Exception as exc:
+                self._logger.log_exception("SYS_REFRESH_ERROR", "Failed polling Linux hardware state", exc, include_traceback=False)
+            self._systemStateLoaded.emit(snap)
+
+        threading.Thread(target=_worker, name="buildui-sys-refresh", daemon=True).start()
+
+    @Slot(dict)
+    def _on_system_state_loaded(self, snap: Dict[str, Any]) -> None:
+        self._sys_refresh_busy = False
+        if isinstance(snap.get("audio"), dict):
+            self._sys_audio = snap["audio"]
+        if isinstance(snap.get("brightness"), dict):
+            self._sys_brightness = snap["brightness"]
+        if isinstance(snap.get("battery"), dict):
+            self._sys_battery = snap["battery"]
+        if isinstance(snap.get("network"), dict):
+            self._sys_network = snap["network"]
+        if isinstance(snap.get("bt"), dict):
+            self._sys_bt = snap["bt"]
+        self.systemStateChanged.emit()
+
+    @Slot(int)
+    def adjustSystemVolume(self, delta: int) -> None:
+        target = max(0, min(100, int(self._sys_audio.get("volume", 75)) + int(delta)))
+        ok, applied = set_system_volume(target, logger=self._logger)
+        self._sys_audio["volume"] = applied
+        if ok and self._sys_audio.get("muted") and delta > 0:
+            set_system_mute(False, logger=self._logger)
+            self._sys_audio["muted"] = False
+        self.systemStateChanged.emit()
+
+    @Slot()
+    def toggleSystemMute(self) -> None:
+        nxt = not bool(self._sys_audio.get("muted", False))
+        set_system_mute(nxt, logger=self._logger)
+        self._sys_audio["muted"] = nxt
+        self.systemStateChanged.emit()
+
+    @Slot(str)
+    def selectSystemAudioSink(self, sink_id: str) -> None:
+        def _worker() -> None:
+            ok = set_default_audio_sink(sink_id, logger=self._logger)
+            self._systemActionFinished.emit(ok, "Switched audio output device" if ok else "Could not switch audio output", True)
+
+        threading.Thread(target=_worker, name="buildui-audio-sink", daemon=True).start()
+
+    @Slot(int)
+    def adjustSystemBrightness(self, delta: int) -> None:
+        target = max(5, min(100, int(self._sys_brightness.get("percent", 100)) + int(delta)))
+        ok, applied = set_system_brightness(target, logger=self._logger)
+        self._sys_brightness["percent"] = applied
+        self.systemStateChanged.emit()
+        if not ok:
+            self._set_toast("Brightness control requires brightnessctl or backlight permissions")
+
+    @Slot(bool)
+    def setSystemWifiEnabled(self, enabled: bool) -> None:
+        def _worker() -> None:
+            ok, msg = set_wifi_enabled(bool(enabled), logger=self._logger)
+            self._systemActionFinished.emit(ok, msg, True)
+
+        threading.Thread(target=_worker, name="buildui-wifi-toggle", daemon=True).start()
+
+    @Slot()
+    def scanWifiNetworks(self) -> None:
+        if self._sys_wifi_scanning:
+            return
+        self._sys_wifi_scanning = True
+        self.systemStateChanged.emit()
+
+        def _worker() -> None:
+            nets = scan_wifi_networks(rescan=True, logger=self._logger)
+            self._wifiScanLoaded.emit(nets)
+
+        threading.Thread(target=_worker, name="buildui-wifi-scan", daemon=True).start()
+
+    @Slot(list)
+    def _on_wifi_scan_loaded(self, nets: List[Any]) -> None:
+        self._sys_wifi_scanning = False
+        self._sys_wifi_networks = list(nets or [])
+        self.systemStateChanged.emit()
+
+    @Slot(str, str)
+    def connectSystemWifi(self, ssid: str, password: str) -> None:
+        self._set_toast(f"Connecting to {ssid}…")
+
+        def _worker() -> None:
+            ok, msg = connect_wifi_network(ssid, password, logger=self._logger)
+            self._systemActionFinished.emit(ok, msg, True)
+
+        threading.Thread(target=_worker, name="buildui-wifi-connect", daemon=True).start()
+
+    @Slot(bool)
+    def setSystemBluetoothEnabled(self, enabled: bool) -> None:
+        def _worker() -> None:
+            ok, msg = set_bluetooth_enabled(bool(enabled), logger=self._logger)
+            self._systemActionFinished.emit(ok, msg, True)
+
+        threading.Thread(target=_worker, name="buildui-bt-toggle", daemon=True).start()
+
+    @Slot(str, bool)
+    def toggleBluetoothDevice(self, mac: str, connect: bool) -> None:
+        self._set_toast(f"{'Connecting' if connect else 'Disconnecting'} Bluetooth device…")
+
+        def _worker() -> None:
+            ok, msg = set_bluetooth_device_connection(mac, bool(connect), logger=self._logger)
+            self._systemActionFinished.emit(ok, msg, True)
+
+        threading.Thread(target=_worker, name="buildui-bt-dev", daemon=True).start()
+
+    @Slot(bool, str, bool)
+    def _on_system_action_finished(self, _ok: bool, msg: str, should_refresh: bool) -> None:
+        if msg:
+            self._set_toast(msg)
+        if should_refresh:
+            self.refreshSystemState()
 
     @Property(bool, notify=controllerDiagChanged)
     def guideEventReceived(self) -> bool:
@@ -2788,14 +3265,21 @@ def _show_startup_error(title: str, message: str) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="BuildSlateOS v0.6.0 (Phase 2)")
+    parser = argparse.ArgumentParser(description="BuildSlateOS Native Linux Desktop Environment")
     parser.add_argument("--windowed", action="store_true", default=True, help="Run in windowed desktop mode")
     parser.add_argument("--fullscreen", action="store_true", default=False, help="Run fullscreen")
+    parser.add_argument(
+        "--session-mode",
+        action="store_true",
+        default=False,
+        help="Run as primary shell of a standalone Wayland Desktop Environment session",
+    )
     args = parser.parse_args(argv)
-    windowed = not args.fullscreen
+    session_mode = bool(args.session_mode or str(os.environ.get("BUILDUI_DE_SESSION", "")).strip() == "1")
+    windowed = not (args.fullscreen or session_mode)
 
     logger = BuildUILogger(get_phase1_log_path(), reset=False)
-    logger.log("APP", f"Launching {PRODUCT_NAME} ({ENGINE_NAME} {VERSION}) windowed={windowed}")
+    logger.log("APP", f"Launching {PRODUCT_NAME} ({ENGINE_NAME} {VERSION}) windowed={windowed} session_mode={session_mode}")
 
     def _excepthook(exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         import traceback
@@ -2825,13 +3309,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.log(
             "APP",
             f"Qt={qVersion()} PySide6={getattr(PySide6, '__version__', '?')} "
-            f"platform={platform_name} desktop={os.environ.get('XDG_CURRENT_DESKTOP', '')}",
+            f"platform={platform_name} desktop={os.environ.get('XDG_CURRENT_DESKTOP', '')} session_mode={session_mode}",
         )
 
         controller = BuildUIController(
             windowed=windowed,
             platform_name=platform_name,
             logger=logger,
+            session_mode=session_mode,
         )
         app.aboutToQuit.connect(controller.shutdown)
 
@@ -2892,7 +3377,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             QTimer.singleShot(240, _signal_update_ready)
 
-        return int(app.exec())
+        rc = int(app.exec())
+        return controller.exit_code if rc == 0 else rc
     except Exception as exc:
         err = logger.log_exception("APP_FATAL", "BuildSlateOS encountered a fatal error", exc)
         _show_startup_error(
