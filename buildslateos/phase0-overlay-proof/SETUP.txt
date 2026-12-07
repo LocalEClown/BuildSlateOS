@@ -1,0 +1,29 @@
+BuildSlateOS v0.6.0 — Phase 0: Standalone LayerOverlay Proof (Fedora KDE)
+=========================================================================
+
+ZERO-TERMINAL TEST STEPS:
+1. Extract this folder anywhere (e.g., Downloads or Desktop).
+2. Double-click:  Test BuildSlateOS Overlay Proof
+   (In KDE Dolphin, click "Execute" if prompted.)
+3. If all required Fedora packages are already installed, NO password prompt
+   appears and the overlay panel opens right away.
+   If any packages are missing, a plain-language window lists Runtime Packages
+   separately from temporary Compiler/Build-Tool Packages along with the Total
+   Download Size BEFORE asking for your Fedora password.
+4. Keep the BuildSlateOS overlay panel open on the right edge of your screen.
+5. Open any fullscreen Steam game OR a fullscreen YouTube / MPV video.
+6. Verify that the BuildSlateOS panel stays visibly drawn ON TOP of the
+   fullscreen game or video.
+   - Tip: Click "Keyboard: OnDemand" to switch to "Keyboard: None" so you can
+     play/interact with the fullscreen app underneath while the panel remains
+     pinned on top.
+7. Take a screenshot of the Diagnostics Panel (or share ~/.cache/buildui/phase0.log)
+   and report whether it stayed above the fullscreen app.
+
+HONEST FAILURE POLICY:
+If Wayland wlr-layer-shell LayerOverlay cannot be attached on your system,
+this proof will NOT silently fall back to LayerTop or X11. It will display the
+exact error plainly and save full diagnostics to ~/.cache/buildui/phase0.log.
+
+NOTE:
+Your existing Couch Launcher v0.5.8 installation is completely untouched.

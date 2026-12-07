@@ -1,0 +1,80 @@
+================================================================================
+                    BUILDSLATEOS v0.6.0 — WINDOWS TECH DEMO
+================================================================================
+
+Welcome to the Windows Tech Demo of BuildSlateOS!
+BuildSlateOS is a native, hardware-accelerated 10-foot couch gaming shell designed
+for living rooms, handhelds, and TV consoles.
+
+This tech demo is 100% standalone and cross-platform:
+- Runs directly on Windows 10 & 11 via native PySide6 (Qt 6.8+).
+- Built-in zero-dependency Windows XInput controller manager (ctypes standard library).
+- Automatic discovery of installed Windows Steam games & shortcuts.
+- Curated showcase fallback games (Balatro, Ballionaire, Hades, Cyberpunk 2077, Celeste)
+  so the launcher looks gorgeous and fully populated even on PCs with 0 games installed.
+- Integrated cloud streaming apps (Amazon Luna, Xbox Cloud, YouTube, Twitch).
+- Windows TopMost Quick Guide overlay drawer that sits above fullscreen games.
+
+--------------------------------------------------------------------------------
+QUICK START (DOUBLE-CLICK TO RUN)
+--------------------------------------------------------------------------------
+1. Prerequisites:
+   - Windows 10 or 11 (64-bit).
+   - Python 3.9, 3.10, 3.11, 3.12, or 3.13 (from https://www.python.org/downloads/
+     with "Add Python to PATH" checked).
+
+2. Launching:
+   - Double-click "Launch BuildSlateOS.bat" for windowed mode (recommended for demoing
+     on desktop monitors).
+   - Double-click "Launch BuildSlateOS (Fullscreen).bat" for borderless couch/TV mode.
+
+   The batch file automatically detects Python, installs PySide6 on first run via pip
+   if it isn't already present, and starts the interface. No terminal commands needed.
+
+--------------------------------------------------------------------------------
+CONTROLLER CONTROLS (XBOX, 8BITDO, DUALSHOCK VIA XINPUT)
+--------------------------------------------------------------------------------
+BuildSlateOS reads gamepads directly through Windows XInput:
+
+  D-Pad / Left Stick      Navigate carousel cards, dock icons, and menus
+  A (Bottom Face)         Confirm / Open game details stub
+  B (Right Face)          Back / Close modal or overlay
+  X (Left Face)           Toggle Favorite (in carousel) or Dock shortcut
+  Y (Top Face)            Hold 300ms to grab & reorder cards in carousel
+  LB / RB                 Previous / Next category tab (Steam, Games, Apps, Streaming, etc.)
+  LT / RT                 Instant one-shot jump to First / Last card in carousel
+  R3 (Right Stick Click)  Cycle tab sort (Playtime -> Title -> Date Added)
+  Guide / Xbox Button     Open Quick Guide Drawer (toast notification on press)
+  Select + Start          Guaranteed fallback chord to open Quick Guide Drawer
+  Hold Select (2.5s)      Cleanly exit running game back to launcher focus
+
+--------------------------------------------------------------------------------
+KEYBOARD & MOUSE CONTROLS (DESKTOP TECH DEMO MODE)
+--------------------------------------------------------------------------------
+If you don't have a gamepad connected:
+
+  Arrow Keys (Left/Right) Navigate cards in carousel
+  Arrow Key (Down)        Drop down into the dock
+  Arrow Key (Up)          Open top filter tabs
+  Enter / Space           Confirm / Open details
+  Escape / Backspace      Back / Close modal
+  Page Up / Page Down     Previous / Next category tab
+  Home / End              Jump to first / last card
+  F11                     Toggle Fullscreen / Windowed mode
+  F1                      Open Controller Diagnostics & live input inspector
+  F2                      Open Controller Settings (remap Guide chord, etc.)
+  G                       Trigger Quick Guide drawer
+  Mouse                   Click cards, dock icons, tabs, or buttons directly
+
+--------------------------------------------------------------------------------
+CONTROLLER DIAGNOSTICS & SYSTEM INFO
+--------------------------------------------------------------------------------
+Click the controller pill in the top-right HUD or press F1 to open the
+Controller Diagnostics screen. It displays:
+- Every active XInput slot (0-3) and device connection name.
+- Live real-time event log showing raw button presses and trigger/stick values.
+- Guide button detection status and count.
+- Windows Desktop Window Manager (DWM) compositor info.
+
+Enjoy the demo!
+================================================================================

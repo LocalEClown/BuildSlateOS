@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#14532d"/>
+      <stop offset="50%" stop-color="#064e3b"/>
+      <stop offset="100%" stop-color="#022c22"/>
+    </linearGradient>
+    <radialGradient id="ball" cx="40%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#eab308"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </radialGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg)"/>
+  <!-- Pachinko / Pachisi Golden Ball cascade -->
+  <circle cx="300" cy="340" r="110" fill="url(#ball)" stroke="#fef08a" stroke-width="5"/>
+  <circle cx="180" cy="460" r="45" fill="url(#ball)" opacity="0.85"/>
+  <circle cx="420" cy="470" r="55" fill="url(#ball)" opacity="0.85"/>
+  <!-- Pins -->
+  <circle cx="240" cy="220" r="10" fill="#fef08a"/>
+  <circle cx="360" cy="220" r="10" fill="#fef08a"/>
+  <circle cx="300" cy="180" r="10" fill="#fef08a"/>
+  <!-- Title -->
+  <rect x="50" y="670" width="500" height="90" rx="18" fill="#065f46" opacity="0.9" stroke="#facc15" stroke-width="3"/>
+  <text x="300" y="732" text-anchor="middle" fill="#fef08a" font-family="sans-serif" font-size="44" font-weight="900" letter-spacing="3">BALLIONAIRE</text>
+</svg>

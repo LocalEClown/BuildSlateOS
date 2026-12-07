@@ -1,0 +1,32 @@
+BuildSlateOS v0.6.0 — Phase 2.1: Exact v0.5.8 Button Map, Controller Settings & Input Fixes
+==============================================================================================
+
+ZERO-TERMINAL TEST STEPS (FEDORA KDE):
+1. Extract this archive anywhere (e.g., Downloads or Desktop).
+2. Double-click:  Launch BuildSlateOS (Windowed)
+   (In KDE Dolphin, click "Execute" if prompted.)
+3. Dependency check:
+   - If all Fedora Qt 6 runtime packages (and cached LayerShell helper) are
+     already present, NO password prompt appears.
+   - If anything is missing, a plain-language screen lists exact packages
+     and download size BEFORE asking for your password.
+
+WHAT WAS FIXED IN PHASE 2.1:
+1. Exact v0.5.8 Button Map & Details Stub (`A`):
+   - `A` opens Game Details (Hero art, Title, Play [default], Favorite, Pin to Dock; `B` closes).
+   - `X` pins/unpins focused card to Dock (`dockShortcut`).
+   - `Hold Y` grabs & moves cards (`Left`/`Right` reorder, `A`/`Y` place, `B` cancel).
+   - `R3` cycles active tab sort mode; `LB`/`RB` switch tabs; `LT`/`RT` jump first/last card.
+   - `Start` opens Settings; `Select + Y` opens Controller Diagnostics.
+2. Controller Settings Modal (reachable from Controller Diagnostics -> top button, or Home Quick Guide):
+   - Toggle 8BitDo / Face Layout between Auto (Xbox Positional) and Nintendo Swap (`A<->B`, `X<->Y`).
+   - Remap any button individually, record custom Guide chord, configure or disable the
+     `Select+Start` fallback chord (with RetroArch/emulator conflict warning), adjust
+     Hold-Select quit duration (default `2.5s`), and toggle Pause Game Tree on Quick Guide.
+3. Guide Button (`BTN_MODE`) & Stuck Trigger Fixes:
+   - Calibration via `EVIOCGABS` + hysteresis + one-shot `LT`/`RT` + stuck-input watchdog.
+   - Live `Guide Event Received: YES/NO` indicator + `"Guide pressed"` toast + Home Quick Guide stub.
+   - Startup orphan recovery automatically `SIGCONT`-resumes any game left paused after a crash.
+
+Diagnostics log saved to: ~/.cache/buildui/phase1.log
+NOTE: Your existing Couch Launcher v0.5.8 stays 100% untouched side-by-side.

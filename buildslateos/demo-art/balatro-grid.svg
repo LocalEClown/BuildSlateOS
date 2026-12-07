@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#881337"/>
+      <stop offset="50%" stop-color="#4c0519"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f1f5f9"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="900" fill="url(#bg)"/>
+  <!-- Joker / Playing cards motif -->
+  <g transform="translate(140, 240) rotate(-8)">
+    <rect width="180" height="260" rx="14" fill="url(#card)" stroke="#cbd5e1" stroke-width="4"/>
+    <text x="30" y="55" fill="#ef4444" font-family="sans-serif" font-size="36" font-weight="900">A</text>
+    <text x="90" y="155" text-anchor="middle" fill="#ef4444" font-family="sans-serif" font-size="70">♥</text>
+  </g>
+  <g transform="translate(260, 270) rotate(12)">
+    <rect width="180" height="260" rx="14" fill="url(#card)" stroke="#cbd5e1" stroke-width="4"/>
+    <text x="30" y="55" fill="#0284c7" font-family="sans-serif" font-size="36" font-weight="900">J</text>
+    <text x="90" y="155" text-anchor="middle" fill="#0284c7" font-family="sans-serif" font-size="70">♠</text>
+  </g>
+  <!-- Balatro retro title -->
+  <rect x="70" y="660" width="460" height="90" rx="18" fill="#1e293b" opacity="0.9" stroke="#f43f5e" stroke-width="3"/>
+  <text x="300" y="722" text-anchor="middle" fill="#f43f5e" font-family="sans-serif" font-size="52" font-weight="900" letter-spacing="4">BALATRO</text>
+</svg>
