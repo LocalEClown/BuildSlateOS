@@ -70,6 +70,12 @@ from buildui.backend.library_scanner import (  # noqa: E402
     resolve_tab_items,
     scan_full_library,
 )
+from buildui.backend.updater import (  # noqa: E402
+    GITHUB_REPO_URL,
+    check_github_update,
+    format_size_mb,
+    stage_updater_runtime,
+)
 from buildui.bootstrap_core import format_bytes  # noqa: E402
 from buildui.icons import build_dock_entries, render_svg_data_uri  # noqa: E402
 from buildui.image_provider import BuildUIImageProvider, make_rounded_image_url  # noqa: E402
@@ -343,6 +349,7 @@ class BuildUIController(QObject):
     controllerDiagChanged = Signal()
     gameStateChanged = Signal()
     steamConfigChanged = Signal()
+    updateChanged = Signal()
     requestOpenDiagnosticsModal = Signal()
     requestOpenControllerSettings = Signal()
     requestOpenHomeQuickGuide = Signal()
@@ -356,6 +363,8 @@ class BuildUIController(QObject):
     _overlayActionSignal = Signal(str)
     _overlayReadySignal = Signal(dict)
     _overlayErrorSignal = Signal(str)
+    _updateCheckFinished = Signal(dict)
+    _updateSplashStarted = Signal(bool, str)
 
     def __init__(
         self,
@@ -449,8 +458,19 @@ class BuildUIController(QObject):
         self._steam_guard_open: bool = False
         self._steam_boot_triggered: bool = False
 
+        # GitHub Self-Updater state (https://github.com/LocalEClown/BuildSlateOS)
+        self._update_modal_open: bool = False
+        self._update_checking: bool = False
+        self._update_launching: bool = False
+        self._update_info: Dict[str, Any] = {}
+        self._update_status_text: str = f"Current: v{VERSION} · Check GitHub for newer releases"
+        self._update_error: str = ""
+
+        updated_to = str(os.environ.get("BUILDUI_UPDATED_TO", "")).strip()
         if resumed_orphans > 0:
             self._toast_text = f"Resumed {resumed_orphans} previously paused game process(es)"
+        elif updated_to:
+            self._toast_text = f"Updated to BuildSlateOS {updated_to}!"
 
         # First-launch migration inspection (strictly read-only!)
         self._migration_prompt = should_prompt_migration(
@@ -471,6 +491,8 @@ class BuildUIController(QObject):
         self._overlayActionSignal.connect(self._handle_overlay_action_qt)
         self._overlayReadySignal.connect(self._handle_overlay_ready_qt)
         self._overlayErrorSignal.connect(self._handle_overlay_error_qt)
+        self._updateCheckFinished.connect(self._on_update_check_finished)
+        self._updateSplashStarted.connect(self._on_update_splash_started)
 
         atexit.register(self._emergency_cleanup)
         try:
@@ -1313,6 +1335,317 @@ class BuildUIController(QObject):
         except Exception as exc:
             err = self._logger.log_exception("STEAM_GUARD_ERROR", "Failed minimizing Steam windows", exc)
             self._set_toast(err)
+
+    # ---------------- GitHub Self-Updater & Animated Splashscreen Handoff ----------------
+
+    @Property(str, constant=True)
+    def updateRepoUrl(self) -> str:
+        return GITHUB_REPO_URL
+
+    @Property(bool, notify=updateChanged)
+    def updateModalOpen(self) -> bool:
+        return self._update_modal_open
+
+    @Property(bool, notify=updateChanged)
+    def updateChecking(self) -> bool:
+        return self._update_checking
+
+    @Property(bool, notify=updateChanged)
+    def updateLaunching(self) -> bool:
+        return self._update_launching
+
+    @Property(bool, notify=updateChanged)
+    def updateAvailable(self) -> bool:
+        return bool(self._update_info.get("update_available", False))
+
+    @Property(bool, notify=updateChanged)
+    def updateCanInstall(self) -> bool:
+        return bool(self._update_info.get("ok") and self._update_info.get("download_url"))
+
+    @Property(str, notify=updateChanged)
+    def updateStatusText(self) -> str:
+        return self._update_status_text
+
+    @Property(str, notify=updateChanged)
+    def updateError(self) -> str:
+        return self._update_error
+
+    @Property(str, notify=updateChanged)
+    def updateReleaseName(self) -> str:
+        return str(self._update_info.get("release_name") or "")
+
+    @Property(str, notify=updateChanged)
+    def updateRemoteLabel(self) -> str:
+        tag = str(self._update_info.get("remote_tag") or "").strip()
+        ver = str(self._update_info.get("remote_version") or "").strip()
+        if tag:
+            return tag
+        return f"v{ver}" if ver else "Unknown"
+
+    @Property(str, notify=updateChanged)
+    def updateReleaseNotes(self) -> str:
+        return str(self._update_info.get("release_notes") or "")
+
+    @Property(str, notify=updateChanged)
+    def updatePublishedAt(self) -> str:
+        raw = str(self._update_info.get("published_at") or "").strip()
+        if "T" in raw:
+            return raw.split("T", 1)[0]
+        return raw
+
+    @Property(str, notify=updateChanged)
+    def updateSizeLabel(self) -> str:
+        sz = int(self._update_info.get("download_size_bytes") or 0)
+        return format_size_mb(sz) if sz > 0 else ""
+
+    @Slot()
+    def checkForUpdates(self) -> None:
+        try:
+            if self._update_checking or self._update_launching:
+                self._update_modal_open = True
+                self.updateChanged.emit()
+                return
+            self._update_modal_open = True
+            self._update_checking = True
+            self._update_error = ""
+            self._update_status_text = "Checking GitHub (LocalEClown/BuildSlateOS)…"
+            self.updateChanged.emit()
+
+            def _worker() -> None:
+                try:
+                    res = check_github_update(
+                        current_version=VERSION,
+                        config_dir=self._config_dir,
+                        install_dir=ROOT_DIR,
+                        logger=self._logger,
+                    )
+                    self._updateCheckFinished.emit(res.to_dict())
+                except Exception as exc:
+                    err = self._logger.log_exception("UPDATE_ERROR", "Update check thread crashed", exc)
+                    self._updateCheckFinished.emit(
+                        {
+                            "ok": False,
+                            "update_available": False,
+                            "status_message": err,
+                            "error": err,
+                        }
+                    )
+
+            threading.Thread(target=_worker, name="buildui-update-check", daemon=True).start()
+        except Exception as exc:
+            err = self._logger.log_exception("UPDATE_ERROR", "Failed starting update check", exc)
+            self._update_checking = False
+            self._update_error = err
+            self._update_status_text = err
+            self.updateChanged.emit()
+
+    @Slot(dict)
+    def _on_update_check_finished(self, payload: Dict[str, Any]) -> None:
+        try:
+            self._update_checking = False
+            self._update_info = dict(payload or {})
+            if self._update_info.get("ok"):
+                self._update_error = ""
+                self._update_status_text = str(
+                    self._update_info.get("status_message") or "GitHub update check complete."
+                )
+            else:
+                self._update_error = str(
+                    self._update_info.get("error")
+                    or self._update_info.get("status_message")
+                    or "Unable to check GitHub for updates."
+                )
+                self._update_status_text = self._update_error
+            self.updateChanged.emit()
+        except Exception as exc:
+            self._logger.log_exception("UPDATE_ERROR", "Failed applying update check result", exc)
+
+    @Slot()
+    def closeUpdateModal(self) -> None:
+        if self._update_launching:
+            return
+        self._update_modal_open = False
+        self.updateChanged.emit()
+
+    @Slot(int, int, int, int)
+    def startUpdateAndRestart(self, win_x: int, win_y: int, win_w: int, win_h: int) -> None:
+        """Spawn the standalone animated updating splashscreen, wait until it is visible, then exit cleanly."""
+        try:
+            if self._update_launching:
+                return
+            download_url = str(self._update_info.get("download_url") or "").strip()
+            if not download_url:
+                self._update_error = "No verified GitHub download URL available for this update."
+                self.updateChanged.emit()
+                return
+
+            self._update_launching = True
+            self._update_error = ""
+            self._update_status_text = "Starting animated updating splashscreen…"
+            self.updateChanged.emit()
+
+            theme = self._theme_dict()
+            accent = self._store.get_accent()
+            accent2 = self._store.get_accent2()
+            cache_dir = get_buildui_cache_dir()
+            archive_fmt = str(self._update_info.get("archive_format") or "auto")
+            target_ver = str(self._update_info.get("remote_version") or "")
+            target_tag = str(self._update_info.get("remote_tag") or "")
+            target_sha = str(self._update_info.get("remote_sha") or "")
+            relaunch_flag = "--windowed" if self._windowed else "--fullscreen"
+
+            def _launch_splash_worker() -> None:
+                proc: Optional[subprocess.Popen] = None
+                try:
+                    splash_script = stage_updater_runtime(ROOT_DIR, cache_dir, logger=self._logger)
+                    cmd = [
+                        sys.executable,
+                        str(splash_script),
+                        "--parent-pid",
+                        str(os.getpid()),
+                        "--install-dir",
+                        str(ROOT_DIR),
+                        "--config-dir",
+                        str(self._config_dir),
+                        "--cache-dir",
+                        str(cache_dir),
+                        "--download-url",
+                        download_url,
+                        "--archive-format",
+                        archive_fmt,
+                        "--current-version",
+                        VERSION,
+                        "--target-version",
+                        target_ver,
+                        "--target-tag",
+                        target_tag,
+                        "--target-sha",
+                        target_sha,
+                        "--win-x",
+                        str(int(win_x)),
+                        "--win-y",
+                        str(int(win_y)),
+                        "--win-w",
+                        str(max(960, int(win_w or 1440))),
+                        "--win-h",
+                        str(max(600, int(win_h or 860))),
+                        "--base-color",
+                        theme["base"],
+                        "--surface-color",
+                        theme["surface"],
+                        "--accent-color",
+                        accent,
+                        "--accent2-color",
+                        accent2,
+                        "--fg-color",
+                        theme["fg"],
+                        "--fg2-color",
+                        theme["fg2"],
+                        "--relaunch-arg",
+                        relaunch_flag,
+                        "--windowed" if self._windowed else "--fullscreen",
+                    ]
+                    env = dict(os.environ)
+                    env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
+                    splash_err_log = cache_dir / "updates" / "splash_stderr.log"
+                    splash_err_log.parent.mkdir(parents=True, exist_ok=True)
+                    self._logger.log("UPDATE", f"Spawning standalone animated updater splashscreen: {splash_script}")
+                    with splash_err_log.open("w", encoding="utf-8", errors="replace") as err_fh:
+                        proc = subprocess.Popen(
+                            cmd,
+                            cwd=str(splash_script.parent.parent),
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=err_fh,
+                            text=True,
+                            start_new_session=True,
+                        )
+
+                    # Wait up to 6.5s for {"event": "ready"} so we NEVER close app.py before the splash is on screen
+                    ready_evt = threading.Event()
+                    ready_err: List[str] = []
+
+                    def _read_ready() -> None:
+                        try:
+                            assert proc is not None and proc.stdout is not None
+                            for line in proc.stdout:
+                                s = line.strip()
+                                if not s:
+                                    continue
+                                try:
+                                    msg = json.loads(s)
+                                except Exception:
+                                    continue
+                                if isinstance(msg, dict):
+                                    if msg.get("event") == "ready":
+                                        ready_evt.set()
+                                        return
+                                    if msg.get("event") == "error":
+                                        ready_err.append(str(msg.get("error") or "Updater splash failed"))
+                                        return
+                        except Exception as exc:
+                            ready_err.append(str(exc))
+
+                    reader = threading.Thread(target=_read_ready, name="buildui-splash-ready", daemon=True)
+                    reader.start()
+                    ready_evt.wait(timeout=6.5)
+
+                    if ready_evt.is_set():
+                        try:
+                            if proc.stdout:
+                                proc.stdout.close()
+                        except OSError:
+                            pass
+                        self._updateSplashStarted.emit(True, "")
+                        return
+
+                    # Splash failed to become ready in time -> gather diagnostics & keep main app alive!
+                    rc = proc.poll()
+                    stderr_tail = ""
+                    try:
+                        if rc is None:
+                            proc.terminate()
+                            try:
+                                proc.wait(timeout=2.0)
+                            except subprocess.TimeoutExpired:
+                                proc.kill()
+                        if splash_err_log.is_file():
+                            stderr_tail = splash_err_log.read_text(encoding="utf-8", errors="replace").strip()
+                    except Exception:
+                        pass
+
+                    detail = ready_err[0] if ready_err else (
+                        stderr_tail.splitlines()[-1] if stderr_tail else f"Updater splash did not signal ready (exit={rc})"
+                    )
+                    self._logger.log("UPDATE_SPLASH_LAUNCH_ERROR", f"exit={rc} detail={detail}\n{stderr_tail}")
+                    self._updateSplashStarted.emit(False, f"Could not open animated updater splashscreen: {detail}")
+                except Exception as exc:
+                    err = self._logger.log_exception("UPDATE_SPLASH_LAUNCH_ERROR", "Failed launching updater splash", exc)
+                    self._updateSplashStarted.emit(False, err)
+
+            threading.Thread(target=_launch_splash_worker, name="buildui-update-launch", daemon=True).start()
+        except Exception as exc:
+            err = self._logger.log_exception("UPDATE_ERROR", "Failed initiating update and restart", exc)
+            self._update_launching = False
+            self._update_error = err
+            self.updateChanged.emit()
+
+    @Slot(bool, str)
+    def _on_update_splash_started(self, ok: bool, err: str) -> None:
+        try:
+            if ok:
+                self._logger.log("UPDATE", "Animated updater splashscreen is visible; exiting BuildSlateOS cleanly for background update & restart")
+                self.shutdown()
+                QGuiApplication.quit()
+                return
+            self._update_launching = False
+            self._update_error = err or "Failed to start animated updater splashscreen."
+            self._update_status_text = self._update_error
+            self.updateChanged.emit()
+            self._set_toast("Update splash failed to start — see modal or phase1.log")
+        except Exception as exc:
+            self._logger.log_exception("UPDATE_ERROR", "Error handling updater splash startup callback", exc)
 
     @Property(bool, notify=controllerDiagChanged)
     def guideEventReceived(self) -> bool:
@@ -2540,6 +2873,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 logger.log_exception("WINDOW_ERROR", "Failed raising main window", exc, include_traceback=False)
 
         controller.requestWindowRaise.connect(_raise_main_window)
+
+        # If relaunched by the animated updater splashscreen, signal ready right after the window paints
+        ready_flag_env = str(os.environ.get("BUILDUI_UPDATE_READY_FILE", "")).strip()
+        if ready_flag_env:
+            def _signal_update_ready() -> None:
+                try:
+                    cache_root = get_buildui_cache_dir().resolve()
+                    target = Path(ready_flag_env).resolve()
+                    if str(target).startswith(str(cache_root) + os.sep):
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text("ready\n", encoding="utf-8")
+                        logger.log("UPDATE", f"Signaled relaunch ready to animated splashscreen ({target})")
+                    else:
+                        logger.log("UPDATE_WARN", f"Ignored BUILDUI_UPDATE_READY_FILE outside cache dir: {ready_flag_env}")
+                except Exception as exc:
+                    logger.log_exception("UPDATE_WARN", "Failed writing updater ready signal", exc, include_traceback=False)
+
+            QTimer.singleShot(240, _signal_update_ready)
 
         return int(app.exec())
     except Exception as exc:

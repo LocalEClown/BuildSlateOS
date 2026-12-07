@@ -26,7 +26,7 @@ Window {
     property int forceFocusIdx: 0
 
     readonly property bool forceCloseOpen: shell.forceClosePromptVisible
-    readonly property bool modalOpen: shell.migrationPromptVisible || shell.steamSilentGuardOpen || detailOpen || settingsOpen || controllerSettingsOpen || homeQuickGuideOpen || powerOpen || forceCloseOpen
+    readonly property bool modalOpen: shell.migrationPromptVisible || shell.steamSilentGuardOpen || shell.updateModalOpen || detailOpen || settingsOpen || controllerSettingsOpen || homeQuickGuideOpen || powerOpen || forceCloseOpen
     readonly property bool menuActive: focusZone === "top" || focusZone === "dock"
     readonly property bool topBarRevealed: (focusZone === "top" || topHover || filterPeek) && !modalOpen
 
@@ -228,7 +228,7 @@ Window {
                 win.homeQuickGuideOpen = false
                 return
             }
-            if (win.detailOpen || win.settingsOpen || win.controllerSettingsOpen || win.powerOpen || shell.steamSilentGuardOpen)
+            if (win.detailOpen || win.settingsOpen || win.controllerSettingsOpen || win.powerOpen || shell.steamSilentGuardOpen || shell.updateModalOpen)
                 return
             win.homeQuickGuideOpen = true
         }
@@ -907,7 +907,7 @@ Window {
     AboutDialog {
         id: aboutDialog
         open: win.settingsOpen
-        suspended: win.controllerSettingsOpen || shell.steamSilentGuardOpen
+        suspended: win.controllerSettingsOpen || shell.steamSilentGuardOpen || shell.updateModalOpen
         onCloseRequested: win.settingsOpen = false
         onRequestControllerSettings: win.controllerSettingsOpen = true
     }
@@ -932,6 +932,14 @@ Window {
 
     // One-Time Permission-First Steam Silent Startup Config Guard (Phase 2.2)
     SteamSilentConfigModal {}
+
+    // GitHub Self-Updater Confirmation Modal (LocalEClown/BuildSlateOS)
+    UpdateModal {
+        windowX: win.x
+        windowY: win.y
+        windowWidth: win.width
+        windowHeight: win.height
+    }
 
     // Fallback Force Close Confirmation Modal inside Main.qml (if overlay window is unavailable)
     Item {

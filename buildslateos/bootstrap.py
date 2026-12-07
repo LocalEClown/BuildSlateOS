@@ -316,7 +316,8 @@ def compile_layershell_helper(cpp_path: Path, out_so: Path, logger: BuildUILogge
 
 
 def main() -> int:
-    logger = BuildUILogger(get_phase1_log_path(), reset=True)
+    preserve_log = str(os.environ.get("BUILDUI_PRESERVE_LOG", "")).strip().lower() in ("1", "true", "yes")
+    logger = BuildUILogger(get_phase1_log_path(), reset=not preserve_log)
     logger.log("BOOTSTRAP", f"Starting {PRODUCT_NAME} v{VERSION} (Phase 2)")
 
     cpp_path = get_layershell_cpp_path()
